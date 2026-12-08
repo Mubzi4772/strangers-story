@@ -1,5 +1,8 @@
 
-let story = localStorage.getItem("story") || "Once";
+let story = "Once";
+let submitting = false;
+let loading = false;
+let revision = 0;
 
 const storyDisplay = document.getElementById("story");
 const form = document.getElementById("storyForm");
@@ -7,35 +10,73 @@ const wordInput = document.getElementById("wordInput");
 const message = document.getElementById("message");
 const suggestionsBox = document.getElementById("suggestions");
 const shakeMessage = document.getElementById("shakeMessage");
-const resetButton = document.getElementById("resetButton");
 
 // Display the story
 function showStory() {
   storyDisplay.textContent = story;
 }
 
-// Add one word to the story
-function addWord(word) {
-  word = word.trim();
+// Load the shared story from the server.
+async function loadStory() {
+  if (loading || submitting) return;
+  loading = true;
+  const currentRevision = revision;
+  try {
+    const response = await fetch("/api/story", { cache: "no-store" });
+    if (!response.ok) throw new Error("Could not load story");
+    const data = await response.json();
+    if (currentRevision === revision && !submitting) {
+      story = data.story;
+      showStory();
+    }
+  } catch (error) {
+    console.log("Could not load the shared story.");
+  } finally {
+    loading = false;
+  }
+}
 
+// Send one word to the server. The server checks the blacklist.
+async function addWord(word) {
+  if (submitting) return;
+  word = word.trim();
   if (word === "") {
     message.textContent = "Please enter a word.";
     return;
   }
-
   if (/\s/.test(word)) {
     message.textContent = "Please add only ONE word.";
     return;
   }
-
-  story += " " + word;
-  localStorage.setItem("story", story);
-
-  showStory();
-  wordInput.value = "";
-  message.textContent = "Your word was added!";
-  suggestionsBox.innerHTML = "";
-  shakeMessage.textContent = "Shake your phone for more ideas.";
+  submitting = true;
+  revision++;
+  const addButton = form.querySelector('button[type="submit"]');
+  addButton.disabled = true;
+  message.textContent = "Adding your word...";
+  try {
+    const response = await fetch("/api/words", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: word })
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      message.textContent = data.error || "Could not add your word.";
+      return;
+    }
+    story = data.story;
+    showStory();
+    wordInput.value = "";
+    message.textContent = "Your word was added!";
+    suggestionsBox.innerHTML = "";
+    shakeMessage.textContent = "Shake your phone for more ideas.";
+  } catch (error) {
+    message.textContent = "Connection problem. Check the story before trying again.";
+  } finally {
+    submitting = false;
+    addButton.disabled = false;
+    loadStory();
+  }
 }
 
 form.addEventListener("submit", function(event) {
@@ -190,14 +231,6 @@ document.addEventListener("click", function startOnFirstTap() {
   document.removeEventListener("click", startOnFirstTap);
 });
 
-// Reset the story
-resetButton.addEventListener("click", function() {
-  story = "Once";
-  localStorage.setItem("story", story);
-  showStory();
-  message.textContent = "The story has been reset.";
-  suggestionsBox.innerHTML = "";
-  shakeMessage.textContent = "Shake your phone for ideas.";
-});
-
-showStory();
+// Load the story immediately and check for new words every 2.5 seconds.
+loadStory();
+setInterval(loadStory, 2500);
